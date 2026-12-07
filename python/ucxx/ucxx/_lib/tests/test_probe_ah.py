@@ -18,6 +18,10 @@ def _first_roce_v2_ipv4_gid():
     if not _SYS_IB.is_dir():
         return None
     for port_dir in sorted(_SYS_IB.glob("*/ports/*")):
+        # A container sees every device in sysfs but only some of their uverbs nodes.
+        uverbs = list((port_dir.parent.parent / "device" / "infiniband_verbs").glob("uverbs*"))
+        if not uverbs or not (pathlib.Path("/dev/infiniband") / uverbs[0].name).exists():
+            continue
         types_dir = port_dir / "gid_attrs" / "types"
         for gid_file in sorted((port_dir / "gids").iterdir(), key=lambda p: int(p.name)):
             try:
