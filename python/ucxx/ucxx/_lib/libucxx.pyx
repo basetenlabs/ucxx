@@ -2544,6 +2544,18 @@ def get_current_options() -> dict:
     return UCXConfig().config
 
 
+def probe_ah(
+    str device, int port, bytes local_gid, bytes remote_gid
+) -> tuple[int, float]:
+    cdef string c_device = device.encode()
+    cdef string c_local_gid = local_gid
+    cdef string c_remote_gid = remote_gid
+    cdef AhProbeResult result
+    with nogil:
+        result = probeAddressHandle(c_device, port, c_local_gid, c_remote_gid)
+    return (result.errnum, result.elapsedMs)
+
+
 def get_ucx_version() -> tuple[int, int, int]:
     cdef unsigned int a, b, c
     ucp_get_version(&a, &b, &c)

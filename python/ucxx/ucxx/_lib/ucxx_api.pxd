@@ -499,6 +499,15 @@ cdef extern from "<ucxx/constructors.h>" namespace "ucxx" nogil:
     ) except +raise_py_error
 
 
+cdef extern from "<ucxx/ah_probe.h>" namespace "ucxx" nogil:
+    cdef cppclass AhProbeResult:
+        int errnum
+        double elapsedMs
+    AhProbeResult probeAddressHandle(
+        const string& device, int port, const string& localGid, const string& remoteGid
+    )
+
+
 cdef extern from "<ucxx/request_tag_multi.h>" namespace "ucxx" nogil:
 
     ctypedef struct BufferRequest:

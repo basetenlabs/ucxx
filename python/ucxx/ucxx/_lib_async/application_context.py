@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2022-2026, NVIDIA CORPORATION & AFFILIATES.
 # SPDX-License-Identifier: BSD-3-Clause
 
+import asyncio
+import functools
 import logging
 import os
 import threading
@@ -604,7 +606,8 @@ class ApplicationContext:
         """
         self.continuous_ucx_progress()
 
-        ucx_ep = ucx_api.UCXEndpoint.create_from_worker_address_with_device(
+        create = functools.partial(
+            ucx_api.UCXEndpoint.create_from_worker_address_with_device,
             self.worker,
             address,
             endpoint_error_handling,
@@ -612,7 +615,12 @@ class ApplicationContext:
             remote_device_index=remote_device_index,
             local_device_index=local_device_index,
         )
-        if not self.progress_mode.startswith("thread"):
+        if self.progress_mode.startswith("thread"):
+            # Creation waits on the progress thread, which can block for
+            # seconds while UCX resolves the peer; keep the event loop free.
+            ucx_ep = await asyncio.to_thread(create)
+        else:
+            ucx_ep = create()
             self.worker.progress()
 
         ep = Endpoint(endpoint=ucx_ep, ctx=self, tags=None)
