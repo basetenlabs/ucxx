@@ -139,6 +139,37 @@ def get_ucx_version():
     return ucx_api.get_ucx_version()
 
 
+def probe_ah(device, port, local_gid, remote_gid):
+    """Build and destroy one RoCE address handle, without touching UCX.
+
+    Sources from the GID-table entry of ``device``:``port`` whose raw bytes are
+    ``local_gid`` and aims at ``remote_gid``. The kernel resolves the peer in the
+    netns of that entry's netdev, so success is the pair's reachability as the
+    fabric routes it. Releases the GIL; a peer that does not answer blocks the
+    calling thread for the kernel's resolution timeout, about one second.
+
+    Parameters
+    ----------
+    device: str
+        RDMA device name, e.g. ``"mlx5_0"``.
+    port: int
+        Port number on that device.
+    local_gid: bytes
+        16 raw bytes of the source GID.
+    remote_gid: bytes
+        16 raw bytes of the peer's GID.
+
+    Returns
+    -------
+    tuple
+        ``(errno, elapsed_ms)``. ``errno`` 0: the handle was built.
+        ``ETIMEDOUT``: the peer did not answer. ``ENOSYS``: libibverbs is not
+        loadable. ``ENOENT``: ``local_gid`` is not in the port's GID table.
+        Anything else is a failure on this side.
+    """
+    return ucx_api.probe_ah(device, port, local_gid, remote_gid)
+
+
 def progress():
     """Try to progress the communication layer
 
@@ -374,6 +405,7 @@ __all__ = [
     "reset",
     "stop_notifier_thread",
     "get_ucx_version",
+    "probe_ah",
     "progress",
     "get_config",
     "create_listener",

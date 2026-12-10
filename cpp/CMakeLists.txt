@@ -123,6 +123,7 @@ endif()
 add_library(
   ucxx
   src/address.cpp
+  src/ah_probe.cpp
   src/buffer.cpp
   src/component.cpp
   src/config.cpp
@@ -205,6 +206,8 @@ endif()
 
 # Specify the target module library dependencies
 target_link_libraries(ucxx PUBLIC ucx::ucp)
+# ah_probe.cpp opens libibverbs at runtime.
+target_link_libraries(ucxx PRIVATE ${CMAKE_DL_LIBS})
 
 # Add Conda library, and include paths if specified
 if(TARGET conda_env)
