@@ -55,10 +55,10 @@ struct VerbsApi {
 };
 
 template <typename Fn>
-static bool bindSymbol(void* handle, const char* name, Fn& fn)
+static bool bindSymbol(void* handle, const char* name, Fn* fn)
 {
-  fn = reinterpret_cast<Fn>(dlsym(handle, name));
-  return fn != nullptr;
+  *fn = reinterpret_cast<Fn>(dlsym(handle, name));
+  return *fn != nullptr;
 }
 
 // All null where libibverbs or one of its symbols is missing.
@@ -67,16 +67,16 @@ static VerbsApi openVerbs()
   VerbsApi api{};
   void* handle = dlopen("libibverbs.so.1", RTLD_NOW | RTLD_LOCAL);
   if (handle == nullptr) return api;
-  bool ok = bindSymbol(handle, "ibv_get_device_list", api.getDeviceList) &&
-            bindSymbol(handle, "ibv_free_device_list", api.freeDeviceList) &&
-            bindSymbol(handle, "ibv_get_device_name", api.getDeviceName) &&
-            bindSymbol(handle, "ibv_open_device", api.openDevice) &&
-            bindSymbol(handle, "ibv_close_device", api.closeDevice) &&
-            bindSymbol(handle, "ibv_query_gid", api.queryGid) &&
-            bindSymbol(handle, "ibv_alloc_pd", api.allocPd) &&
-            bindSymbol(handle, "ibv_dealloc_pd", api.deallocPd) &&
-            bindSymbol(handle, "ibv_create_ah", api.createAh) &&
-            bindSymbol(handle, "ibv_destroy_ah", api.destroyAh);
+  bool ok = bindSymbol(handle, "ibv_get_device_list", &api.getDeviceList) &&
+            bindSymbol(handle, "ibv_free_device_list", &api.freeDeviceList) &&
+            bindSymbol(handle, "ibv_get_device_name", &api.getDeviceName) &&
+            bindSymbol(handle, "ibv_open_device", &api.openDevice) &&
+            bindSymbol(handle, "ibv_close_device", &api.closeDevice) &&
+            bindSymbol(handle, "ibv_query_gid", &api.queryGid) &&
+            bindSymbol(handle, "ibv_alloc_pd", &api.allocPd) &&
+            bindSymbol(handle, "ibv_dealloc_pd", &api.deallocPd) &&
+            bindSymbol(handle, "ibv_create_ah", &api.createAh) &&
+            bindSymbol(handle, "ibv_destroy_ah", &api.destroyAh);
   // The handle stays open for the process lifetime either way.
   return ok ? api : VerbsApi{};
 }
@@ -88,17 +88,14 @@ static const VerbsApi* verbsApi()
   return api.destroyAh != nullptr ? &api : nullptr;
 }
 
-static void* openDeviceByName(const VerbsApi& verbs,
-                              const std::string& device)
+static void* openDeviceByName(const VerbsApi& verbs, const std::string& device)
 {
   int count      = 0;
   void** devices = verbs.getDeviceList(&count);
   if (devices == nullptr) return nullptr;
   void* context = nullptr;
   for (int i = 0; i < count && context == nullptr; ++i) {
-    if (device == verbs.getDeviceName(devices[i])) {
-      context = verbs.openDevice(devices[i]);
-    }
+    if (device == verbs.getDeviceName(devices[i])) { context = verbs.openDevice(devices[i]); }
   }
   verbs.freeDeviceList(devices);
   return context;
@@ -108,9 +105,8 @@ static void* openDeviceByName(const VerbsApi& verbs,
 // has it, and one missing symbol would turn the whole probe into ENOSYS.
 static bool isRoceV2(const std::string& device, uint8_t port, int index)
 {
-  std::ifstream type("/sys/class/infiniband/" + device + "/ports/" +
-                     std::to_string(port) + "/gid_attrs/types/" +
-                     std::to_string(index));
+  std::ifstream type("/sys/class/infiniband/" + device + "/ports/" + std::to_string(port) +
+                     "/gid_attrs/types/" + std::to_string(index));
   std::string line;
   std::getline(type, line);
   return line == "RoCE v2";
@@ -133,18 +129,13 @@ static int findGidIndex(const VerbsApi& verbs,
     if (verbs.queryGid(context, port, index, entry) != 0) break;
     if (std::memcmp(entry, gid.data(), kGidBytes) != 0) continue;
     if (isRoceV2(device, port, index)) return index;
-    if (first < 0) {
-      first = index;
-    }
+    if (first < 0) { first = index; }
   }
   return first;
 }
 
-static AhProbeResult createAndDestroyAh(const VerbsApi& verbs,
-                             void* context,
-                             uint8_t port,
-                             int sgidIndex,
-                             const std::string& remoteGid)
+static AhProbeResult createAndDestroyAh(
+  const VerbsApi& verbs, void* context, uint8_t port, int sgidIndex, const std::string& remoteGid)
 {
   // The UDP source-port base UCX puts in `dlid` for RoCE v2.
   constexpr uint16_t kRoceUdpSrcPortBase = 0xC000;
@@ -162,13 +153,11 @@ static AhProbeResult createAndDestroyAh(const VerbsApi& verbs,
   attr.isGlobal      = 1;
   attr.portNum       = port;
 
-  errno = 0;
-  std::chrono::steady_clock::time_point start =
-    std::chrono::steady_clock::now();
-  void* ah        = verbs.createAh(pd, &attr);
-  int createErrno = errno;
-  std::chrono::duration<double, std::milli> elapsed =
-    std::chrono::steady_clock::now() - start;
+  errno                                             = 0;
+  std::chrono::steady_clock::time_point start       = std::chrono::steady_clock::now();
+  void* ah                                          = verbs.createAh(pd, &attr);
+  int createErrno                                   = errno;
+  std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
 
   AhProbeResult result{0, elapsed.count()};
   if (ah == nullptr) {

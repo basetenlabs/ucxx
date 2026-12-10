@@ -19,17 +19,28 @@ def _first_roce_v2_ipv4_gid():
         return None
     for port_dir in sorted(_SYS_IB.glob("*/ports/*")):
         # A container sees every device in sysfs but only some of their uverbs nodes.
-        uverbs = list((port_dir.parent.parent / "device" / "infiniband_verbs").glob("uverbs*"))
-        if not uverbs or not (pathlib.Path("/dev/infiniband") / uverbs[0].name).exists():
+        uverbs = list(
+            (port_dir.parent.parent / "device" / "infiniband_verbs").glob("uverbs*")
+        )
+        if (
+            not uverbs
+            or not (pathlib.Path("/dev/infiniband") / uverbs[0].name).exists()
+        ):
             continue
         types_dir = port_dir / "gid_attrs" / "types"
-        for gid_file in sorted((port_dir / "gids").iterdir(), key=lambda p: int(p.name)):
+        for gid_file in sorted(
+            (port_dir / "gids").iterdir(), key=lambda p: int(p.name)
+        ):
             try:
                 gid = bytes.fromhex(gid_file.read_text().strip().replace(":", ""))
                 gid_type = (types_dir / gid_file.name).read_text().strip()
             except OSError:
                 continue
-            if gid != _ZERO_GID and gid_type == "RoCE v2" and gid[:12] == bytes(10) + b"\xff\xff":
+            if (
+                gid != _ZERO_GID
+                and gid_type == "RoCE v2"
+                and gid[:12] == bytes(10) + b"\xff\xff"
+            ):
                 return port_dir.parent.parent.name, int(port_dir.name), gid
     return None
 
@@ -39,7 +50,11 @@ _ROCE = _first_roce_v2_ipv4_gid()
 
 @pytest.mark.parametrize(
     "port,local_gid,remote_gid",
-    [(0, _ZERO_GID, _ZERO_GID), (256, _ZERO_GID, _ZERO_GID), (1, b"\0" * 15, _ZERO_GID)],
+    [
+        (0, _ZERO_GID, _ZERO_GID),
+        (256, _ZERO_GID, _ZERO_GID),
+        (1, b"\0" * 15, _ZERO_GID),
+    ],
 )
 def test_invalid_arguments(port, local_gid, remote_gid):
     err, elapsed_ms = ucx_api.probe_ah("mlx5_0", port, local_gid, remote_gid)
