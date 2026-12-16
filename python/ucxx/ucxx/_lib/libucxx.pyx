@@ -1409,6 +1409,11 @@ cdef class UCXRequest():
             self._request.get().cancel()
             self._request.reset()
 
+    def cancel(self) -> None:
+        """Call the C++ `cancel()` of this request's type."""
+        with nogil:
+            self._request.get().cancel()
+
     @property
     def ucxx_ptr(self) -> int:
         cdef Request* request
@@ -1866,6 +1871,90 @@ cdef class UCXEndpoint():
                         ucxx_address, endpoint_error_handling, ucxx_local_device
                     )
                 )
+
+        return endpoint
+
+    @classmethod
+    def create_from_worker_address_nb(
+            cls,
+            UCXWorker worker,
+            UCXAddress address,
+            bint endpoint_error_handling,
+            local_device=None,
+            local_device_index=None,
+            remote_device_index=None
+    ) -> UCXRequest:
+        """Submit an endpoint creation to the worker without waiting for it.
+
+        The non-blocking form of ``create_from_worker_address`` and
+        ``create_from_worker_address_with_device``, with the same device arguments.
+        Once the request completes without error, ``from_create_request`` returns
+        the endpoint. Canceling it before the worker starts the creation completes
+        it with ``UCXCanceledError`` and ``ucp_ep_create`` is never called.
+        """
+        cdef shared_ptr[RequestEndpointCreate] create_req
+        cdef shared_ptr[Request] req
+        cdef shared_ptr[Address] ucxx_address = address._address
+        cdef bint enable_python_future = worker.enable_python_future
+        # Encode before the nogil block, which must touch no Python objects.
+        cdef string ucxx_local_device = (
+            local_device.encode("utf-8") if local_device else b""
+        )
+        cdef bint on_path = (
+            remote_device_index is not None and local_device_index is not None
+        )
+        cdef EndpointPath path
+        if on_path:
+            path.localDeviceIndex = local_device_index
+            path.remoteDeviceIndex = remote_device_index
+
+        with nogil:
+            if on_path:
+                create_req = createRequestEndpointCreate(
+                    worker._worker, ucxx_address, endpoint_error_handling,
+                    ucxx_local_device, path, enable_python_future
+                )
+            else:
+                create_req = createRequestEndpointCreate(
+                    worker._worker, ucxx_address, endpoint_error_handling,
+                    ucxx_local_device, nullopt, enable_python_future
+                )
+            req = static_pointer_cast[Request, RequestEndpointCreate](create_req)
+
+        return UCXRequest(<uintptr_t><void*>&req, enable_python_future)
+
+    @classmethod
+    def from_create_request(
+            cls,
+            UCXWorker worker,
+            UCXRequest request
+    ) -> UCXEndpoint:
+        """The endpoint a ``create_from_worker_address_nb`` request created.
+
+        Raises the request's error if it failed, and ``ValueError`` while it has
+        not completed. ``request`` must come from ``create_from_worker_address_nb``
+        on ``worker``.
+        """
+        cdef UCXEndpoint endpoint = UCXEndpoint.__new__(UCXEndpoint)
+        cdef shared_ptr[Context] ucxx_context
+        cdef shared_ptr[Endpoint] created
+
+        if not request.completed:
+            raise ValueError("The endpoint creation has not completed")
+        request.check_error()
+
+        endpoint._enable_python_future = worker.enable_python_future
+
+        with nogil:
+            created = static_pointer_cast[RequestEndpointCreate, Request](
+                request._request
+            ).get().getEndpoint()
+            ucxx_context = dynamic_pointer_cast[Context, Component](
+                worker._worker.get().getParent()
+            )
+            endpoint._context_feature_flags = ucxx_context.get().getFeatureFlags()
+            endpoint._cuda_support = ucxx_context.get().hasCudaSupport()
+            endpoint._endpoint = created
 
         return endpoint
 

@@ -15,6 +15,7 @@
 
 #include <ucxx/address.h>
 #include <ucxx/component.h>
+#include <ucxx/constructors.h>
 #include <ucxx/exception.h>
 #include <ucxx/experimental/endpoint_builder.h>
 #include <ucxx/experimental/request_am_builder.h>
@@ -122,6 +123,31 @@ class Endpoint : public Component {
   void create(ucp_ep_params_t* params);
 
   /**
+   * @brief Create the underlying UCP endpoint in the calling thread.
+   *
+   * The caller must be the worker's progress thread, or no progress thread may be running.
+   * Fills the error-handling fields of `params` before `ucp_ep_create`.
+   *
+   * @param[in] params                parameters specifying UCP endpoint capabilities.
+   *
+   * @returns The status of `ucp_ep_create`.
+   */
+  [[nodiscard]] ucs_status_t createHere(ucp_ep_params_t* params);
+
+  /**
+   * @brief Parameters for an endpoint to the worker at `address`.
+   *
+   * `localDevice` (empty for none) and `path` restrict lane selection; the error-handling
+   * fields are left for `createHere()`. The parameters point into `address` and a
+   * non-empty `localDevice`, which must outlive them.
+   *
+   * @throws ucxx::Error  if `address` is not initialized.
+   */
+  [[nodiscard]] static ucp_ep_params_t workerAddressParams(const std::shared_ptr<Address>& address,
+                                                           const std::string& localDevice,
+                                                           const std::optional<EndpointPath>& path);
+
+  /**
    * @brief Register an inflight request.
    *
    * Called each time a new transfer request is made by the `Endpoint`, such that it may
@@ -168,6 +194,8 @@ class Endpoint : public Component {
   friend void endpointErrorCallback(void* arg, ucp_ep_h ep, ucs_status_t status);
 
   friend class RequestAm;
+
+  friend class RequestEndpointCreate;
 
   /**
    * @brief Allow the endpoint close builder to preserve endpoint close state.

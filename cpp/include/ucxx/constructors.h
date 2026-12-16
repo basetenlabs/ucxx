@@ -28,6 +28,7 @@ class RemoteKey;
 class Request;
 class RequestAm;
 class RequestEndpointClose;
+class RequestEndpointCreate;
 class RequestFlush;
 class RequestMem;
 class RequestStream;
@@ -83,6 +84,28 @@ class Worker;
   bool endpointErrorHandling,
   unsigned localDeviceIndex,
   unsigned remoteDeviceIndex);
+
+/**
+ * One path, both ends: a `DeviceAttr::index` from `Worker::queryDevices()` and a
+ * `RemoteDeviceAttr::index` from `Worker::queryAddressDevices()` over the address the
+ * endpoint connects to.
+ */
+struct EndpointPath {
+  unsigned localDeviceIndex;
+  unsigned remoteDeviceIndex;
+};
+
+/**
+ * Non-blocking counterpart of the three `createEndpointFromWorkerAddress*()`
+ * functions; see `RequestEndpointCreate`.
+ */
+[[nodiscard]] std::shared_ptr<RequestEndpointCreate> createRequestEndpointCreate(
+  std::shared_ptr<Worker> worker,
+  std::shared_ptr<Address> address,
+  bool endpointErrorHandling,
+  std::string localDevice,
+  std::optional<EndpointPath> path,
+  const bool enablePythonFuture);
 
 [[nodiscard]] std::shared_ptr<Listener> createListener(std::shared_ptr<Worker> worker,
                                                        uint16_t port,

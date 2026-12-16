@@ -3,15 +3,19 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include <algorithm>
+#include <future>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include <ucxx/api.h>
+#include <ucxx/request_endpoint_create.h>
 
 namespace {
 
@@ -151,6 +155,96 @@ TEST_F(EndpointTest, PathRejectsUnknownPeerIndex)
   EXPECT_THROW(std::ignore = _worker->createEndpointFromWorkerAddressOnPath(
                  address, true, devices[0].index, unknown),
                ucxx::Error);
+}
+
+// A delayed submission runs only on a progress thread.
+class EndpointCreateNonBlockingTest : public EndpointTest {
+ protected:
+  std::shared_ptr<ucxx::Worker> _threadWorker{nullptr};
+
+  void SetUp() override
+  {
+    EndpointTest::SetUp();
+    _threadWorker = _context->createWorker(true /* enableDelayedSubmission */);
+    _threadWorker->startProgressThread(true /* pollingMode */);
+  }
+
+  void TearDown() override { _threadWorker->stopProgressThread(); }
+
+  static void waitCompleted(const std::shared_ptr<ucxx::Request>& req)
+  {
+    while (!req->isCompleted())
+      std::this_thread::yield();
+  }
+};
+
+TEST_F(EndpointCreateNonBlockingTest, Completes)
+{
+  auto req = ucxx::createRequestEndpointCreate(
+    _threadWorker, _remoteWorker->getAddress(), true, std::string(), std::nullopt, false);
+
+  waitCompleted(req);
+
+  ASSERT_EQ(req->getStatus(), UCS_OK);
+  EXPECT_NE(req->getEndpoint()->getHandle(), nullptr);
+}
+
+TEST_F(EndpointCreateNonBlockingTest, FailureCompletesWithError)
+{
+  auto address = _remoteWorker->getAddress();
+  auto devices = _threadWorker->queryDevices();
+  ASSERT_FALSE(devices.empty());
+  unsigned unknown = 0;
+  for (const auto& entry : _threadWorker->queryAddressDevices(address))
+    unknown = std::max(unknown, entry.index + 1);
+
+  auto req = ucxx::createRequestEndpointCreate(_threadWorker,
+                                               address,
+                                               true,
+                                               std::string(),
+                                               ucxx::EndpointPath{devices[0].index, unknown},
+                                               false);
+
+  waitCompleted(req);
+
+  EXPECT_NE(req->getStatus(), UCS_OK);
+  EXPECT_EQ(req->getEndpoint(), nullptr);
+}
+
+TEST_F(EndpointCreateNonBlockingTest, CanceledBeforeStartNeverCreates)
+{
+  // Park the progress thread in a callback until the creation is queued and canceled.
+  std::promise<void> release;
+  auto released = release.get_future().share();
+  std::promise<void> parked;
+  std::thread blocker([this, released, &parked]() {
+    std::ignore = _threadWorker->registerGenericPre(
+      [released, &parked]() {
+        parked.set_value();
+        released.wait();
+      },
+      10000000000 /* 10s */);
+  });
+  parked.get_future().wait();
+
+  auto req = ucxx::createRequestEndpointCreate(
+    _threadWorker, _remoteWorker->getAddress(), true, std::string(), std::nullopt, false);
+  req->cancel();
+  release.set_value();
+  blocker.join();
+
+  waitCompleted(req);
+
+  EXPECT_EQ(req->getStatus(), UCS_ERR_CANCELED);
+  EXPECT_EQ(req->getEndpoint(), nullptr);
+}
+
+TEST_F(EndpointCreateNonBlockingTest, RejectsDeviceAndPathTogether)
+{
+  EXPECT_THROW(
+    std::ignore = ucxx::createRequestEndpointCreate(
+      _worker, _remoteWorker->getAddress(), true, "mlx5_0:1", ucxx::EndpointPath{0, 0}, false),
+    ucxx::Error);
 }
 
 TEST(AddressTest, EmptyAddressRejected)

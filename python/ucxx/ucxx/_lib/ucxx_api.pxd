@@ -487,6 +487,34 @@ cdef extern from "<ucxx/request_mem_putv.h>" namespace "ucxx" nogil:
     ) except +raise_py_error
 
 
+cdef extern from "<ucxx/request_endpoint_create.h>" namespace "ucxx" nogil:
+    cdef cppclass EndpointPath:
+        unsigned localDeviceIndex
+        unsigned remoteDeviceIndex
+
+    cdef cppclass RequestEndpointCreate(Request):
+        shared_ptr[Endpoint] getEndpoint()
+
+    # Two spellings of one C++ function: both `nullopt_t` and a bare
+    # `EndpointPath` convert implicitly to its `optional[EndpointPath]`.
+    shared_ptr[RequestEndpointCreate] createRequestEndpointCreate(
+        shared_ptr[Worker] worker,
+        shared_ptr[Address] address,
+        bint endpoint_error_handling,
+        string local_device,
+        nullopt_t path,
+        bint enable_python_future,
+    ) except +raise_py_error
+    shared_ptr[RequestEndpointCreate] createRequestEndpointCreate(
+        shared_ptr[Worker] worker,
+        shared_ptr[Address] address,
+        bint endpoint_error_handling,
+        string local_device,
+        EndpointPath path,
+        bint enable_python_future,
+    ) except +raise_py_error
+
+
 cdef extern from "<ucxx/constructors.h>" namespace "ucxx" nogil:
     shared_ptr[MemoryHandle] createMemoryHandle(
         shared_ptr[Context] context, size_t size, void* buffer, ucs_memory_type_t memory_type

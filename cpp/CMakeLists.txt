@@ -156,6 +156,7 @@ add_library(
   src/request_am.cpp
   src/request_data.cpp
   src/request_endpoint_close.cpp
+  src/request_endpoint_create.cpp
   src/request_flush.cpp
   src/request_helper.cpp
   src/request_mem.cpp
