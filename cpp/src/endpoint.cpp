@@ -175,27 +175,13 @@ void Endpoint::create(ucp_ep_params_t* params)
 {
   auto worker = ::ucxx::getWorker(_parent);
 
-  if (_endpointErrorHandling) {
-    params->err_mode       = endpointErrorHandlingMode(params->field_mask);
-    params->err_handler.cb = endpointErrorCallback;
-    params->err_handler.arg =
-      new EndpointErrorCallbackContext(std::static_pointer_cast<Endpoint>(shared_from_this()));
-  } else {
-    params->err_mode        = UCP_ERR_HANDLING_MODE_NONE;
-    params->err_handler.cb  = nullptr;
-    params->err_handler.arg = nullptr;
-  }
-
   if (worker->isProgressThreadRunning()) {
     ucs_status_t status = UCS_INPROGRESS;
 
     size_t maxAttempts = 3;
     for (uint64_t i = 0; i < maxAttempts; ++i) {
-      if (worker->registerGenericPre(
-            [this, &worker, &params, &status]() {
-              status = ucp_ep_create(worker->getHandle(), params, &_handle);
-            },
-            3000000000 /* 3s */))
+      if (worker->registerGenericPre([this, &params, &status]() { status = createHere(params); },
+                                     3000000000 /* 3s */))
         break;
 
       if (i == maxAttempts - 1) {
@@ -207,7 +193,7 @@ void Endpoint::create(ucp_ep_params_t* params)
     }
     utils::ucsErrorThrow(status);
   } else {
-    utils::ucsErrorThrow(ucp_ep_create(worker->getHandle(), params, &_handle));
+    utils::ucsErrorThrow(createHere(params));
   }
 
   ucxx_trace("ucxx::Endpoint created: %p, UCP handle: %p, parent: %p, endpointErrorHandling: %d",
@@ -215,6 +201,62 @@ void Endpoint::create(ucp_ep_params_t* params)
              _handle,
              _parent.get(),
              _endpointErrorHandling);
+}
+
+ucs_status_t Endpoint::createHere(ucp_ep_params_t* params)
+{
+  if (_endpointErrorHandling) {
+    params->err_mode       = endpointErrorHandlingMode(params->field_mask);
+    params->err_handler.cb = endpointErrorCallback;
+    params->err_handler.arg =
+      new EndpointErrorCallbackContext(std::static_pointer_cast<Endpoint>(shared_from_this()));
+  } else {
+    params->err_mode        = UCP_ERR_HANDLING_MODE_NONE;
+    params->err_handler.cb  = nullptr;
+    params->err_handler.arg = nullptr;
+  }
+
+  auto status = ucp_ep_create(::ucxx::getWorker(_parent)->getHandle(), params, &_handle);
+  // UCP never calls the error handler of an endpoint it did not create.
+  if (status != UCS_OK) delete static_cast<EndpointErrorCallbackContext*>(params->err_handler.arg);
+  return status;
+}
+
+ucp_ep_params_t Endpoint::workerAddressParams(const std::shared_ptr<Address>& address,
+                                              const std::string& localDevice,
+                                              const std::optional<EndpointPath>& path)
+{
+  if (address == nullptr || address->getHandle() == nullptr || address->getLength() == 0)
+    throw ucxx::Error("Address not initialized");
+
+  ucp_ep_params_t params = {.field_mask = UCP_EP_PARAM_FIELD_REMOTE_ADDRESS |
+                                          UCP_EP_PARAM_FIELD_ERR_HANDLING_MODE |
+                                          UCP_EP_PARAM_FIELD_ERR_HANDLER,
+                            .address = address->getHandle()};
+
+  // Pin this endpoint's lanes to one local device when asked. UCX_NET_DEVICES
+  // cannot express this: it is read once at context creation, so it constrains
+  // every endpoint on the worker identically. Per-endpoint pinning is what lets
+  // a caller attribute a transport failure to a specific NIC and rebuild on a
+  // different one. An unknown device name makes ucp_ep_create fail rather than
+  // silently pick another device.
+  if (!localDevice.empty()) {
+    params.field_mask |= UCP_EP_PARAM_FIELD_LOCAL_DEVICE;
+    params.local_device = localDevice.c_str();
+  }
+
+  // Both ends in one field, because they are one decision: UCX selects every
+  // lane on that pair and fails the creation where the pair affords none,
+  // instead of choosing a device the caller did not name. `remoteDeviceIndex`
+  // indexes the entries of the address in `params.address` and nothing else, so
+  // an index from another address names a different device or none at all.
+  if (path) {
+    params.field_mask |= UCP_EP_PARAM_FIELD_PATH;
+    params.path.local_dev_index  = path->localDeviceIndex;
+    params.path.remote_dev_index = path->remoteDeviceIndex;
+  }
+
+  return params;
 }
 
 std::shared_ptr<Endpoint> createEndpointFromHostname(std::shared_ptr<Worker> worker,
@@ -265,26 +307,9 @@ std::shared_ptr<Endpoint> createEndpointFromWorkerAddressWithDevice(
 {
   if (worker == nullptr || worker->getHandle() == nullptr)
     throw ucxx::Error("Worker not initialized");
-  if (address == nullptr || address->getHandle() == nullptr || address->getLength() == 0)
-    throw ucxx::Error("Address not initialized");
 
-  ucp_ep_params_t params = {.field_mask = UCP_EP_PARAM_FIELD_REMOTE_ADDRESS |
-                                          UCP_EP_PARAM_FIELD_ERR_HANDLING_MODE |
-                                          UCP_EP_PARAM_FIELD_ERR_HANDLER,
-                            .address = address->getHandle()};
-
-  // Pin this endpoint's lanes to one local device when asked. UCX_NET_DEVICES
-  // cannot express this: it is read once at context creation, so it constrains
-  // every endpoint on the worker identically. Per-endpoint pinning is what lets
-  // a caller attribute a transport failure to a specific NIC and rebuild on a
-  // different one. An unknown device name makes ucp_ep_create fail rather than
-  // silently pick another device.
-  if (!localDevice.empty()) {
-    params.field_mask |= UCP_EP_PARAM_FIELD_LOCAL_DEVICE;
-    params.local_device = localDevice.c_str();
-  }
-
-  auto ep = std::shared_ptr<Endpoint>(new Endpoint(worker, endpointErrorHandling));
+  auto params = Endpoint::workerAddressParams(address, localDevice, std::nullopt);
+  auto ep     = std::shared_ptr<Endpoint>(new Endpoint(worker, endpointErrorHandling));
   ep->create(&params);
   return ep;
 }
@@ -298,22 +323,9 @@ std::shared_ptr<Endpoint> createEndpointFromWorkerAddressOnPath(
 {
   if (worker == nullptr || worker->getHandle() == nullptr)
     throw ucxx::Error("Worker not initialized");
-  if (address == nullptr || address->getHandle() == nullptr || address->getLength() == 0)
-    throw ucxx::Error("Address not initialized");
 
-  // Both ends in one field, because they are one decision: UCX selects every
-  // lane on that pair and fails the creation where the pair affords none,
-  // instead of choosing a device the caller did not name. `remoteDeviceIndex`
-  // indexes the entries of the address in `params.address` and nothing else, so
-  // an index from another address names a different device or none at all.
-  ucp_ep_params_t params = {.field_mask = UCP_EP_PARAM_FIELD_REMOTE_ADDRESS |
-                                          UCP_EP_PARAM_FIELD_ERR_HANDLING_MODE |
-                                          UCP_EP_PARAM_FIELD_ERR_HANDLER |
-                                          UCP_EP_PARAM_FIELD_PATH,
-                            .address = address->getHandle()};
-  params.path.local_dev_index  = localDeviceIndex;
-  params.path.remote_dev_index = remoteDeviceIndex;
-
+  auto params = Endpoint::workerAddressParams(
+    address, std::string(), EndpointPath{localDeviceIndex, remoteDeviceIndex});
   auto ep = std::shared_ptr<Endpoint>(new Endpoint(worker, endpointErrorHandling));
   ep->create(&params);
   return ep;

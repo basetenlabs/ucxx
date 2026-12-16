@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import asyncio
-import functools
 import logging
 import os
 import threading
@@ -11,7 +10,7 @@ from queue import Queue
 
 import ucxx._lib.libucxx as ucx_api
 from ucxx._lib.arr import Array
-from ucxx.exceptions import UCXMessageTruncatedError
+from ucxx.exceptions import UCXError, UCXMessageTruncatedError
 from ucxx.types import Tag
 
 from .continuous_ucx_progress import BlockingMode, PollingMode, ThreadMode
@@ -52,6 +51,7 @@ class ApplicationContext:
         self.notifier_thread_q = None
         self.notifier_thread = None
         self._listener_active_clients = ActiveClients()
+        self._abandoned_creations = set()
         self._next_listener_id = 0
 
         self.progress_mode = progress_mode
@@ -502,17 +502,9 @@ class ApplicationContext:
         Endpoint
             The new endpoint
         """
-        self.continuous_ucx_progress()
-
-        ucx_ep = ucx_api.UCXEndpoint.create_from_worker_address(
-            self.worker,
-            address,
-            endpoint_error_handling,
+        ep = await self._create_endpoint_from_worker_address(
+            address, endpoint_error_handling
         )
-        if not self.progress_mode.startswith("thread"):
-            self.worker.progress()
-
-        ep = Endpoint(endpoint=ucx_ep, ctx=self, tags=None)
 
         logger.debug(
             "create_endpoint() client: %s, error handling: %s"
@@ -553,18 +545,9 @@ class ApplicationContext:
         Endpoint
             The new endpoint
         """
-        self.continuous_ucx_progress()
-
-        ucx_ep = ucx_api.UCXEndpoint.create_from_worker_address_with_device(
-            self.worker,
-            address,
-            endpoint_error_handling,
-            local_device,
+        ep = await self._create_endpoint_from_worker_address(
+            address, endpoint_error_handling, local_device=local_device
         )
-        if not self.progress_mode.startswith("thread"):
-            self.worker.progress()
-
-        ep = Endpoint(endpoint=ucx_ep, ctx=self, tags=None)
 
         logger.debug(
             "create_endpoint_with_device() client: %s, error handling: %s, "
@@ -604,26 +587,12 @@ class ApplicationContext:
         Endpoint
             The new endpoint
         """
-        self.continuous_ucx_progress()
-
-        create = functools.partial(
-            ucx_api.UCXEndpoint.create_from_worker_address_with_device,
-            self.worker,
+        ep = await self._create_endpoint_from_worker_address(
             address,
             endpoint_error_handling,
-            None,
-            remote_device_index=remote_device_index,
             local_device_index=local_device_index,
+            remote_device_index=remote_device_index,
         )
-        if self.progress_mode.startswith("thread"):
-            # Creation waits on the progress thread, which can block for
-            # seconds while UCX resolves the peer; keep the event loop free.
-            ucx_ep = await asyncio.to_thread(create)
-        else:
-            ucx_ep = create()
-            self.worker.progress()
-
-        ep = Endpoint(endpoint=ucx_ep, ctx=self, tags=None)
 
         logger.debug(
             "create_endpoint_on_path() client: %s, error handling: %s, "
@@ -637,6 +606,46 @@ class ApplicationContext:
         )
 
         return ep
+
+    async def _create_endpoint_from_worker_address(
+        self, address, endpoint_error_handling, **devices
+    ):
+        """Create an endpoint without holding the event loop.
+
+        `ucp_ep_create` runs on the worker's progress thread when delayed
+        submission is enabled; otherwise inline here, as every other request
+        does. Cancelling the await before the progress thread starts the
+        creation means it never runs.
+        """
+        self.continuous_ucx_progress()
+
+        request = ucx_api.UCXEndpoint.create_from_worker_address_nb(
+            self.worker, address, endpoint_error_handling, **devices
+        )
+        try:
+            await request.wait()
+        except asyncio.CancelledError:
+            request.cancel()
+            task = asyncio.ensure_future(self._close_abandoned_endpoint(request))
+            self._abandoned_creations.add(task)
+            task.add_done_callback(self._abandoned_creations.discard)
+            raise
+
+        ucx_ep = ucx_api.UCXEndpoint.from_create_request(self.worker, request)
+        return Endpoint(endpoint=ucx_ep, ctx=self, tags=None)
+
+    async def _close_abandoned_endpoint(self, request):
+        """Close the endpoint a creation made after its awaiter was cancelled.
+
+        Closing here, on the event loop, keeps the endpoint's destructor off the
+        progress thread, which cannot progress its own close.
+        """
+        try:
+            await request.wait()
+            ucx_ep = ucx_api.UCXEndpoint.from_create_request(self.worker, request)
+        except UCXError:
+            return
+        await Endpoint(endpoint=ucx_ep, ctx=self, tags=None).close()
 
     def continuous_ucx_progress(self, event_loop=None):
         """Guarantees continuous UCX progress
