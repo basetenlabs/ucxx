@@ -622,11 +622,16 @@ class ApplicationContext:
         request = ucx_api.UCXEndpoint.create_from_worker_address_nb(
             self.worker, address, endpoint_error_handling, **devices
         )
+        # Shielded: cancelling this await must not cancel the request's future,
+        # which `_close_abandoned_endpoint` still needs to learn the outcome.
+        completion = asyncio.ensure_future(request.wait())
         try:
-            await request.wait()
+            await asyncio.shield(completion)
         except asyncio.CancelledError:
             request.cancel()
-            task = asyncio.ensure_future(self._close_abandoned_endpoint(request))
+            task = asyncio.ensure_future(
+                self._close_abandoned_endpoint(request, completion)
+            )
             self._abandoned_creations.add(task)
             task.add_done_callback(self._abandoned_creations.discard)
             raise
@@ -634,7 +639,7 @@ class ApplicationContext:
         ucx_ep = ucx_api.UCXEndpoint.from_create_request(self.worker, request)
         return Endpoint(endpoint=ucx_ep, ctx=self, tags=None)
 
-    async def _close_abandoned_endpoint(self, request):
+    async def _close_abandoned_endpoint(self, request, completion):
         """Close the endpoint a creation made after its awaiter was cancelled.
 
         The close runs on an executor thread: off the progress thread, which
@@ -643,7 +648,7 @@ class ApplicationContext:
         queued ahead of it.
         """
         try:
-            await request.wait()
+            await completion
             ucx_ep = ucx_api.UCXEndpoint.from_create_request(self.worker, request)
         except UCXError:
             return
