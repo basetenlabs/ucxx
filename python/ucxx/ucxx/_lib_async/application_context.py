@@ -637,15 +637,18 @@ class ApplicationContext:
     async def _close_abandoned_endpoint(self, request):
         """Close the endpoint a creation made after its awaiter was cancelled.
 
-        Closing here, on the event loop, keeps the endpoint's destructor off the
-        progress thread, which cannot progress its own close.
+        The close runs on an executor thread: off the progress thread, which
+        cannot progress its own close, and off the event loop, because a
+        blocking close waits until the progress thread has run every creation
+        queued ahead of it.
         """
         try:
             await request.wait()
             ucx_ep = ucx_api.UCXEndpoint.from_create_request(self.worker, request)
         except UCXError:
             return
-        await Endpoint(endpoint=ucx_ep, ctx=self, tags=None).close()
+        endpoint = Endpoint(endpoint=ucx_ep, ctx=self, tags=None)
+        await asyncio.get_running_loop().run_in_executor(None, endpoint.abort)
 
     def continuous_ucx_progress(self, event_loop=None):
         """Guarantees continuous UCX progress
