@@ -143,10 +143,9 @@ class Endpoint : public Component {
    *
    * @throws ucxx::Error  if `address` is not initialized.
    */
-  [[nodiscard]] static ucp_ep_params_t workerAddressParams(
-    const std::shared_ptr<Address>& address,
-    const std::string& localDevice,
-    const std::optional<EndpointPath>& path);
+  [[nodiscard]] static ucp_ep_params_t workerAddressParams(const std::shared_ptr<Address>& address,
+                                                           const std::string& localDevice,
+                                                           const std::optional<EndpointPath>& path);
 
   /**
    * @brief Register an inflight request.

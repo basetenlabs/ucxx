@@ -21,20 +21,20 @@
 
 namespace ucxx {
 
-std::shared_ptr<RequestEndpointCreate> createRequestEndpointCreate(
-  std::shared_ptr<Worker> worker,
-  std::shared_ptr<Address> address,
-  bool endpointErrorHandling,
-  std::string localDevice,
-  std::optional<EndpointPath> path,
-  const bool enablePythonFuture)
+std::shared_ptr<RequestEndpointCreate> createRequestEndpointCreate(std::shared_ptr<Worker> worker,
+                                                                   std::shared_ptr<Address> address,
+                                                                   bool endpointErrorHandling,
+                                                                   std::string localDevice,
+                                                                   std::optional<EndpointPath> path,
+                                                                   const bool enablePythonFuture)
 {
-  auto req = std::shared_ptr<RequestEndpointCreate>(new RequestEndpointCreate(worker,
-                                                                              std::move(address),
-                                                                              endpointErrorHandling,
-                                                                              std::move(localDevice),
-                                                                              std::move(path),
-                                                                              enablePythonFuture));
+  auto req =
+    std::shared_ptr<RequestEndpointCreate>(new RequestEndpointCreate(worker,
+                                                                     std::move(address),
+                                                                     endpointErrorHandling,
+                                                                     std::move(localDevice),
+                                                                     std::move(path),
+                                                                     enablePythonFuture));
 
   req->_worker->registerDelayedSubmission(
     req, std::bind(std::mem_fn(&Request::populateDelayedSubmission), req.get()));

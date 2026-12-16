@@ -198,8 +198,12 @@ TEST_F(EndpointCreateNonBlockingTest, FailureCompletesWithError)
   for (const auto& entry : _threadWorker->queryAddressDevices(address))
     unknown = std::max(unknown, entry.index + 1);
 
-  auto req = ucxx::createRequestEndpointCreate(
-    _threadWorker, address, true, std::string(), ucxx::EndpointPath{devices[0].index, unknown}, false);
+  auto req = ucxx::createRequestEndpointCreate(_threadWorker,
+                                               address,
+                                               true,
+                                               std::string(),
+                                               ucxx::EndpointPath{devices[0].index, unknown},
+                                               false);
 
   waitCompleted(req);
 
@@ -237,13 +241,10 @@ TEST_F(EndpointCreateNonBlockingTest, CanceledBeforeStartNeverCreates)
 
 TEST_F(EndpointCreateNonBlockingTest, RejectsDeviceAndPathTogether)
 {
-  EXPECT_THROW(std::ignore = ucxx::createRequestEndpointCreate(_worker,
-                                                               _remoteWorker->getAddress(),
-                                                               true,
-                                                               "mlx5_0:1",
-                                                               ucxx::EndpointPath{0, 0},
-                                                               false),
-               ucxx::Error);
+  EXPECT_THROW(
+    std::ignore = ucxx::createRequestEndpointCreate(
+      _worker, _remoteWorker->getAddress(), true, "mlx5_0:1", ucxx::EndpointPath{0, 0}, false),
+    ucxx::Error);
 }
 
 TEST(AddressTest, EmptyAddressRejected)
